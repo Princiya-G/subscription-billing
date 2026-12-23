@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\Cache;
 
 class PlanCacheService
 {
-    private const CACHE_TTL = 1800; // 30 minutes
+    private const CACHE_TTL = 1800;
 
     public function getMerchantPlans(
         int $merchantId,
@@ -48,10 +48,8 @@ class PlanCacheService
     {
         $versionKey = "merchant_plans_version_{$merchantId}";
 
-        // Initialize version if it does not exist.
         Cache::add($versionKey, 1);
 
-        // Incrementing the version invalidates all previous list keys.
         Cache::increment($versionKey);
     }
 

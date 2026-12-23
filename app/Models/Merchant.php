@@ -31,13 +31,13 @@ class Merchant extends Model
         return $this->hasMany(Subscription::class);
     }
 
-    public function usageEvents(): HasMany
-    {
-        return $this->hasMany(UsageEvent::class);
-    }
-
     public function invoices(): HasMany
     {
         return $this->hasMany(Invoice::class);
+    }
+
+    public function dailyUsageSummaries(): HasMany
+    {
+        return $this->hasMany(DailyUsageSummary::class);
     }
 }

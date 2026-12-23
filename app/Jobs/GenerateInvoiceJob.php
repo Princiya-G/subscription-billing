@@ -2,7 +2,6 @@
 
 namespace App\Jobs;
 
-use App\Models\Subscription;
 use App\Services\BillingService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -20,12 +19,15 @@ class GenerateInvoiceJob implements ShouldQueue
         public int $subscriptionId
     ) {}
 
+    public function backoff(): array
+    {
+        return [10, 30, 60];
+    }
+
     public function handle(BillingService $billingService): void
     {
-        $subscription = Subscription::findOrFail(
+        $billingService->processDuePeriod(
             $this->subscriptionId
         );
-
-        $billingService->generate($subscription);
     }
 }

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreCustomerRequest;
 use App\Http\Resources\CustomerResource;
 use App\Models\Customer;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class CustomerController extends Controller
@@ -45,19 +46,19 @@ class CustomerController extends Controller
         return new CustomerResource($record);
     }
 
-    public function update(
-        StoreCustomerRequest $request,
-        int $customer
-    ) {
-        $record = Customer::where('merchant_id', $request->validated()['merchant_id'])
+    public function update(StoreCustomerRequest $request, int $customer)
+    {
+        $validated = $request->validated();
+
+        $record = Customer::where('merchant_id', $validated['merchant_id'])
             ->findOrFail($customer);
 
-        $record->update($request->validated());
+        $record->update($validated);
 
         return new CustomerResource($record->fresh());
     }
 
-    public function destroy(Request $request, int $customer)
+    public function destroy(Request $request, int $customer): JsonResponse
     {
         $validated = $request->validate([
             'merchant_id' => ['required', 'integer', 'exists:merchants,id'],
@@ -66,11 +67,22 @@ class CustomerController extends Controller
         $record = Customer::where('merchant_id', $validated['merchant_id'])
             ->findOrFail($customer);
 
+        if (
+            $record->subscriptions()->exists() ||
+            $record->usageEvents()->exists() ||
+            $record->invoices()->exists()
+        ) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Customer has existing records and cannot be deleted.',
+            ], 422);
+        }
+
         $record->delete();
 
         return response()->json([
             'success' => true,
-            'message' => 'Customer deleted successfully',
+            'message' => 'Customer deleted successfully.',
         ]);
     }
 }

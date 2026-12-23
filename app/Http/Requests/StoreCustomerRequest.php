@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class StoreCustomerRequest extends FormRequest
 {
@@ -13,34 +14,42 @@ class StoreCustomerRequest extends FormRequest
 
     public function rules(): array
     {
+        $merchantId = $this->input('merchant_id');
+
+        $customerId = $this->route('customer');
+
         return [
             'merchant_id' => [
                 'required',
                 'integer',
-                'exists:merchants,id'
+                'exists:merchants,id',
             ],
 
             'name' => [
                 'required',
                 'string',
-                'max:150'
+                'max:150',
             ],
 
             'email' => [
                 'required',
                 'email',
-                'max:255'
+                'max:255',
+                Rule::unique('customers', 'email')
+                    ->where('merchant_id', $merchantId)
+                    ->ignore($customerId),
             ],
 
             'phone' => [
                 'nullable',
                 'string',
-                'max:20'
+                'max:20',
             ],
 
             'status' => [
                 'sometimes',
-                'in:active,inactive'
+                'required',
+                Rule::in(['active', 'inactive']),
             ],
         ];
     }

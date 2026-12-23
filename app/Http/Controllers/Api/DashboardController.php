@@ -3,27 +3,26 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\Merchant;
 use App\Models\Subscription;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
 class DashboardController extends Controller
 {
-    public function index(Merchant $merchant)
+    public function index(int $merchant)
     {
-        $today = now()->startOfDay();
+        $merchantId = $merchant;
+        $now = now();
+        $today = $now->copy()->startOfDay();
 
-        // Current month-to-date.
         $currentMonthStart = $today->copy()->startOfMonth();
         $currentMonthEnd = $today->copy()->addDay();
 
-        // Compare the same number of days in the previous month.
         $previousMonthStart = $currentMonthStart->copy()->subMonth();
         $previousMonthEnd = $previousMonthStart->copy()
             ->addDays($today->day);
 
-        // 1. Top 5 usage customers this month.
+        // 1. Top 5 usage customers.
         $topUsageCustomers = DB::table('daily_usage_summaries')
             ->join(
                 'customers',
@@ -31,17 +30,11 @@ class DashboardController extends Controller
                 '=',
                 'daily_usage_summaries.customer_id'
             )
-            ->where('daily_usage_summaries.merchant_id', $merchant->id)
-            ->where(
-                'daily_usage_summaries.usage_date',
-                '>=',
-                $currentMonthStart->toDateString()
-            )
-            ->where(
-                'daily_usage_summaries.usage_date',
-                '<',
-                $currentMonthEnd->toDateString()
-            )
+            ->where('daily_usage_summaries.merchant_id', $merchantId)
+            ->whereBetween('daily_usage_summaries.usage_date', [
+                $currentMonthStart->toDateString(),
+                $currentMonthEnd->copy()->subDay()->toDateString(),
+            ])
             ->select(
                 'customers.id as customer_id',
                 'customers.name as customer_name'
@@ -54,19 +47,18 @@ class DashboardController extends Controller
             ->limit(5)
             ->get();
 
-        // 2. Projected overage revenue for active billing cycles.
+        // 2. Projected overage revenue.
         $projectedOverageRevenue = 0;
 
         $subscriptions = Subscription::query()
-            ->with(['plan'])
-            ->where('merchant_id', $merchant->id)
+            ->with('plan')
+            ->where('merchant_id', $merchantId)
             ->where('status', 'active')
-            ->where('current_period_start', '<=', now())
-            ->where('current_period_end', '>', now())
+            ->where('current_period_start', '<=', $now)
+            ->where('current_period_end', '>', $now)
             ->get();
 
         foreach ($subscriptions as $subscription) {
-
             $plan = $subscription->plan;
 
             if (!$plan) {
@@ -81,13 +73,8 @@ class DashboardController extends Controller
                 $subscription->current_period_end
             );
 
-            $totalPeriodSeconds = $periodStart->diffInSeconds(
-                $periodEnd
-            );
-
-            $elapsedSeconds = $periodStart->diffInSeconds(
-                now()
-            );
+            $totalPeriodSeconds = $periodStart->diffInSeconds($periodEnd);
+            $elapsedSeconds = $periodStart->diffInSeconds($now);
 
             if ($totalPeriodSeconds <= 0) {
                 continue;
@@ -98,24 +85,15 @@ class DashboardController extends Controller
                 max(0, $elapsedSeconds / $totalPeriodSeconds)
             );
 
-            // Avoid projecting from an extremely small elapsed period.
             if ($elapsedFraction < 0.01) {
                 continue;
             }
 
             $usageSoFar = DB::table('usage_events')
-                ->where('merchant_id', $merchant->id)
+                ->where('merchant_id', $merchantId)
                 ->where('customer_id', $subscription->customer_id)
-                ->where(
-                    'occurred_at',
-                    '>=',
-                    $periodStart
-                )
-                ->where(
-                    'occurred_at',
-                    '<',
-                    now()
-                )
+                ->where('occurred_at', '>=', $periodStart)
+                ->where('occurred_at', '<', $now)
                 ->sum('quantity');
 
             $projectedUsage = (int) ceil(
@@ -124,57 +102,45 @@ class DashboardController extends Controller
 
             $includedUnits = (int) $plan->included_usage_units;
 
-            $projectedExtraUnits = max(
+            $extraUnits = max(
                 0,
                 $projectedUsage - $includedUnits
             );
 
             $projectedOverageRevenue +=
-                $projectedExtraUnits *
-                (float) $plan->overage_rate_per_unit;
+                $extraUnits * (float) $plan->overage_rate_per_unit;
         }
 
-        // 3. Churn risk customers.
+        // 3. Current month usage.
         $currentUsage = DB::table('daily_usage_summaries')
             ->select('customer_id')
             ->selectRaw('SUM(total_usage) as total_usage')
-            ->where('merchant_id', $merchant->id)
-            ->where(
-                'usage_date',
-                '>=',
-                $currentMonthStart->toDateString()
-            )
-            ->where(
-                'usage_date',
-                '<',
-                $currentMonthEnd->toDateString()
-            )
+            ->where('merchant_id', $merchantId)
+            ->whereBetween('usage_date', [
+                $currentMonthStart->toDateString(),
+                $currentMonthEnd->copy()->subDay()->toDateString(),
+            ])
             ->groupBy('customer_id')
             ->get()
             ->keyBy('customer_id');
 
+        // 4. Previous month usage.
         $previousUsage = DB::table('daily_usage_summaries')
             ->select('customer_id')
             ->selectRaw('SUM(total_usage) as total_usage')
-            ->where('merchant_id', $merchant->id)
-            ->where(
-                'usage_date',
-                '>=',
-                $previousMonthStart->toDateString()
-            )
-            ->where(
-                'usage_date',
-                '<',
-                $previousMonthEnd->toDateString()
-            )
+            ->where('merchant_id', $merchantId)
+            ->whereBetween('usage_date', [
+                $previousMonthStart->toDateString(),
+                $previousMonthEnd->copy()->subDay()->toDateString(),
+            ])
             ->groupBy('customer_id')
             ->get()
             ->keyBy('customer_id');
 
+        // 5. Churn risk customers.
         $churnRiskCustomers = [];
 
         foreach ($previousUsage as $customerId => $previous) {
-
             $lastMonthUsage = (int) $previous->total_usage;
 
             if ($lastMonthUsage <= 0) {
@@ -191,10 +157,9 @@ class DashboardController extends Controller
             ) * 100;
 
             if ($dropPercentage > 50) {
-
                 $customer = DB::table('customers')
                     ->where('id', $customerId)
-                    ->where('merchant_id', $merchant->id)
+                    ->where('merchant_id', $merchantId)
                     ->first();
 
                 if (!$customer) {

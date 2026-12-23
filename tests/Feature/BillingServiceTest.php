@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Merchant;
 use App\Models\Customer;
+use Carbon\Carbon;
 use App\Models\Plan;
 use App\Models\Subscription;
 use App\Models\UsageEvent;
@@ -289,4 +290,270 @@ class BillingServiceTest extends TestCase
             (float) $invoice->fresh()->total_amount
         );
     }
+
+
+public function test_generated_invoice_has_correct_status_and_due_date(): void
+{
+    $data = $this->createBillingData();
+
+    $invoice = app(BillingService::class)
+        ->generate($data['subscription']);
+
+    $this->assertEquals('issued', $invoice->status);
+
+    $this->assertNotNull($invoice->issued_at);
+
+    $this->assertNotNull($invoice->due_at);
+
+    $this->assertEquals(
+        now()->addDays(7)->toDateString(),
+        $invoice->due_at->toDateString()
+    );
+
+    $this->assertNotEmpty($invoice->invoice_number);
+
+    $this->assertStringStartsWith(
+        'INV-',
+        $invoice->invoice_number
+    );
+
+    $this->assertDatabaseHas('invoices', [
+        'id' => $invoice->id,
+        'status' => 'issued',
+        'merchant_id' => $data['merchant']->id,
+        'customer_id' => $data['customer']->id,
+        'subscription_id' => $data['subscription']->id,
+    ]);
+}
+
+
+public function test_invalid_billing_period_is_rejected(): void
+{
+    $data = $this->createBillingData();
+
+    $data['subscription']->update([
+        'current_period_start' => '2026-12-31 00:00:00',
+        'current_period_end' => '2026-12-01 00:00:00',
+    ]);
+
+    $this->expectException(\RuntimeException::class);
+
+    $this->expectExceptionMessage('Invalid billing period.');
+
+    app(BillingService::class)
+        ->generate($data['subscription']->fresh());
+}
+
+public function test_subscription_start_after_billing_period_is_rejected(): void
+{
+    $data = $this->createBillingData();
+
+    $data['subscription']->update([
+        'starts_at' => '2027-01-01 00:00:00',
+    ]);
+
+    $this->expectException(\RuntimeException::class);
+
+    $this->expectExceptionMessage(
+        'Subscription start must be before billing period end.'
+    );
+
+    app(BillingService::class)
+        ->generate($data['subscription']->fresh());
+}
+
+public function test_cancelled_subscription_cannot_generate_invoice(): void
+{
+    $data = $this->createBillingData();
+
+    $data['subscription']->update([
+        'status' => 'cancelled',
+    ]);
+
+    $this->expectException(\RuntimeException::class);
+
+    $this->expectExceptionMessage(
+        'Only active subscriptions can generate invoices.'
+    );
+
+    app(BillingService::class)
+        ->generate($data['subscription']->fresh());
+}
+
+public function test_due_subscription_generates_invoice_and_renews_next_period(): void
+{
+    Carbon::setTestNow('2027-01-01 01:00:00');
+
+    $data = $this->createBillingData();
+
+    $service = app(BillingService::class);
+
+    $invoice = $service->processDuePeriod(
+        $data['subscription']->id
+    );
+
+    $subscription = $data['subscription']->fresh();
+
+    // Invoice should be generated.
+    $this->assertNotNull($invoice);
+    $this->assertEquals(1000, (float) $invoice->total_amount);
+
+    // Subscription should move to the next monthly period.
+    $this->assertEquals(
+        '2027-01-01',
+        $subscription->current_period_start->toDateString()
+    );
+
+    $this->assertEquals(
+        '2027-02-01',
+        $subscription->current_period_end->toDateString()
+    );
+
+    $this->assertEquals('active', $subscription->status);
+
+    $this->assertDatabaseCount('invoices', 1);
+
+    Carbon::setTestNow();
+}
+
+
+public function test_subscription_is_cancelled_after_final_period_invoice(): void
+{
+    Carbon::setTestNow('2027-01-01 01:00:00');
+
+    $data = $this->createBillingData();
+
+    $data['subscription']->update([
+        'cancel_at_period_end' => true,
+    ]);
+
+    $invoice = app(BillingService::class)->processDuePeriod(
+        $data['subscription']->id
+    );
+
+    $subscription = $data['subscription']->fresh();
+
+    // Final invoice should be generated.
+    $this->assertNotNull($invoice);
+
+    // Subscription should be cancelled.
+    $this->assertEquals('cancelled', $subscription->status);
+
+    $this->assertEquals(
+        '2027-01-01',
+        $subscription->ends_at->toDateString()
+    );
+
+    $this->assertDatabaseCount('invoices', 1);
+
+    Carbon::setTestNow();
+}
+
+
+public function test_processing_same_due_subscription_twice_does_not_create_duplicate_invoice(): void
+{
+    Carbon::setTestNow('2027-01-01 01:00:00');
+
+    $data = $this->createBillingData();
+
+    $service = app(BillingService::class);
+
+    $firstInvoice = $service->processDuePeriod(
+        $data['subscription']->id
+    );
+
+    $secondInvoice = $service->processDuePeriod(
+        $data['subscription']->id
+    );
+
+    $this->assertNotNull($firstInvoice);
+    $this->assertNull($secondInvoice);
+
+    $this->assertDatabaseCount('invoices', 1);
+
+    $this->assertEquals(
+        '2027-02-01',
+        $data['subscription']->fresh()
+            ->current_period_end
+            ->toDateString()
+    );
+
+    Carbon::setTestNow();
+}
+
+
+public function test_subscription_can_be_cancelled_immediately(): void
+{
+    $data = $this->createBillingData();
+
+    $response = $this->postJson(
+        "/api/subscriptions/{$data['subscription']->id}/cancel",
+        [
+            'merchant_id' => $data['merchant']->id,
+            'cancel_at_period_end' => false,
+        ]
+    );
+
+    $response->assertOk();
+
+    $subscription = $data['subscription']->fresh();
+
+    $this->assertEquals('cancelled', $subscription->status);
+    $this->assertFalse($subscription->cancel_at_period_end);
+    $this->assertNotNull($subscription->ends_at);
+}
+
+public function test_subscription_can_be_cancelled_at_period_end(): void
+{
+    $data = $this->createBillingData();
+
+    $response = $this->postJson(
+        "/api/subscriptions/{$data['subscription']->id}/cancel",
+        [
+            'merchant_id' => $data['merchant']->id,
+            'cancel_at_period_end' => true,
+        ]
+    );
+
+    $response->assertOk();
+
+    $subscription = $data['subscription']->fresh();
+
+    $this->assertEquals('active', $subscription->status);
+    $this->assertTrue($subscription->cancel_at_period_end);
+
+    $this->assertEquals(
+        '2027-01-01',
+        $subscription->ends_at->toDateString()
+    );
+}
+
+public function test_subscription_can_be_reactivated_before_period_end(): void
+{
+    $data = $this->createBillingData();
+
+    // Schedule cancellation at period end.
+    $data['subscription']->update([
+        'cancel_at_period_end' => true,
+        'ends_at' => $data['subscription']->current_period_end,
+    ]);
+
+    $response = $this->postJson(
+        "/api/subscriptions/{$data['subscription']->id}/reactivate",
+        [
+            'merchant_id' => $data['merchant']->id,
+        ]
+    );
+
+    $response->assertOk();
+
+    $subscription = $data['subscription']->fresh();
+
+    $this->assertEquals('active', $subscription->status);
+    $this->assertFalse($subscription->cancel_at_period_end);
+    $this->assertNull($subscription->ends_at);
+}
+
+
+
 }

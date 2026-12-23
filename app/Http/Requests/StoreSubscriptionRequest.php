@@ -41,17 +41,6 @@ class StoreSubscriptionRequest extends FormRequest
                 'required',
                 'date'
             ],
-
-            'current_period_start' => [
-                'required',
-                'date'
-            ],
-
-            'current_period_end' => [
-                'required',
-                'date',
-                'after:current_period_start'
-            ],
         ];
     }
 }

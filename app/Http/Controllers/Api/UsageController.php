@@ -5,18 +5,15 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreUsageRequest;
 use App\Services\UsageService;
-use Illuminate\Http\Request;
+use Illuminate\Http\JsonResponse;
 
 class UsageController extends Controller
 {
-    protected UsageService $usageService;
+    public function __construct(
+        protected UsageService $usageService
+    ) {}
 
-    public function __construct(UsageService $usageService)
-    {
-        $this->usageService = $usageService;
-    }
-
-    public function store(StoreUsageRequest $request)
+    public function store(StoreUsageRequest $request): JsonResponse
     {
         $idempotencyKey = $request->header('Idempotency-Key');
 
@@ -27,10 +24,10 @@ class UsageController extends Controller
             ], 422);
         }
 
-        if (strlen($idempotencyKey) > 150) {
+        if (strlen($idempotencyKey) > 100) {
             return response()->json([
                 'success' => false,
-                'message' => 'Idempotency-Key must not exceed 150 characters.',
+                'message' => 'Idempotency-Key must not exceed 100 characters.',
             ], 422);
         }
 

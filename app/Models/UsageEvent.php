@@ -7,8 +7,6 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class UsageEvent extends Model
 {
-    // Usage events are immutable records.
-    // This table does not have updated_at.
     public const UPDATED_AT = null;
 
     protected $fillable = [

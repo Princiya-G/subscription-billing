@@ -25,7 +25,7 @@ class StoreUsageRequest extends FormRequest
                 'required',
                 'integer',
                 Rule::exists('customers', 'id')
-                    ->where('merchant_id', $this->merchant_id),
+                    ->where('merchant_id', $this->input('merchant_id')),
             ],
 
             'quantity' => [

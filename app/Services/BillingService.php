@@ -23,7 +23,11 @@ class BillingService
                 ->with(['merchant', 'customer', 'plan'])
                 ->lockForUpdate()
                 ->findOrFail($subscription->id);
-
+            if ($subscription->status !== 'active') {
+                throw new RuntimeException(
+                    'Only active subscriptions can generate invoices.'
+                );
+            }
             $periodStart = Carbon::parse(
                 $subscription->current_period_start
             );
@@ -257,4 +261,67 @@ class BillingService
             return $invoice->load('items');
         });
     }
+    public function processDuePeriod(int $subscriptionId): ?Invoice
+{
+    return DB::transaction(function () use ($subscriptionId) {
+
+        $subscription = Subscription::query()
+            ->with(['plan'])
+            ->lockForUpdate()
+            ->findOrFail($subscriptionId);
+
+        // Skip subscriptions that are not active.
+        if ($subscription->status !== 'active') {
+            return null;
+        }
+
+        $periodStart = Carbon::parse(
+            $subscription->current_period_start
+        );
+
+        $periodEnd = Carbon::parse(
+            $subscription->current_period_end
+        );
+
+        // Process only completed billing periods.
+        if ($periodEnd->isFuture()) {
+            return null;
+        }
+
+        // Generate invoice for the completed period.
+        // Existing duplicate invoice protection remains active.
+        $invoice = $this->generate($subscription);
+
+        // If cancellation is scheduled, cancel after final invoice.
+        if ($subscription->cancel_at_period_end) {
+
+            $subscription->update([
+                'status' => 'cancelled',
+                'ends_at' => $periodEnd,
+            ]);
+
+            return $invoice;
+        }
+
+        // Calculate the next billing period.
+        $nextPeriodEnd = match ($subscription->plan->billing_cycle) {
+
+            'monthly' => $periodEnd->copy()->addMonthNoOverflow(),
+
+            'yearly' => $periodEnd->copy()->addYearNoOverflow(),
+
+            default => throw new RuntimeException(
+                'Unsupported subscription billing cycle.'
+            ),
+        };
+
+        // Advance subscription to the next billing period.
+        $subscription->update([
+            'current_period_start' => $periodEnd,
+            'current_period_end' => $nextPeriodEnd,
+        ]);
+
+        return $invoice;
+    });
+}
 }
