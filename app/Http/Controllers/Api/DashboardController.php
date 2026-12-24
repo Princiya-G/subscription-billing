@@ -16,11 +16,17 @@ class DashboardController extends Controller
         $today = $now->copy()->startOfDay();
 
         $currentMonthStart = $today->copy()->startOfMonth();
-        $currentMonthEnd = $today->copy()->addDay();
 
+        // Compare the same number of days in the previous month.
         $previousMonthStart = $currentMonthStart->copy()->subMonth();
+
+        $comparisonDays = min(
+            $today->day,
+            $previousMonthStart->daysInMonth
+        );
+
         $previousMonthEnd = $previousMonthStart->copy()
-            ->addDays($today->day);
+            ->addDays($comparisonDays - 1);
 
         // 1. Top 5 usage customers.
         $topUsageCustomers = DB::table('daily_usage_summaries')
@@ -33,15 +39,13 @@ class DashboardController extends Controller
             ->where('daily_usage_summaries.merchant_id', $merchantId)
             ->whereBetween('daily_usage_summaries.usage_date', [
                 $currentMonthStart->toDateString(),
-                $currentMonthEnd->copy()->subDay()->toDateString(),
+                $today->toDateString(),
             ])
             ->select(
                 'customers.id as customer_id',
                 'customers.name as customer_name'
             )
-            ->selectRaw(
-                'SUM(daily_usage_summaries.total_usage) as total_usage'
-            )
+            ->selectRaw('SUM(daily_usage_summaries.total_usage) as total_usage')
             ->groupBy('customers.id', 'customers.name')
             ->orderByDesc('total_usage')
             ->limit(5)
@@ -73,8 +77,11 @@ class DashboardController extends Controller
                 $subscription->current_period_end
             );
 
-            $totalPeriodSeconds = $periodStart->diffInSeconds($periodEnd);
-            $elapsedSeconds = $periodStart->diffInSeconds($now);
+            $totalPeriodSeconds =
+                $periodEnd->getTimestamp() - $periodStart->getTimestamp();
+
+            $elapsedSeconds =
+                $now->getTimestamp() - $periodStart->getTimestamp();
 
             if ($totalPeriodSeconds <= 0) {
                 continue;
@@ -100,11 +107,9 @@ class DashboardController extends Controller
                 $usageSoFar / $elapsedFraction
             );
 
-            $includedUnits = (int) $plan->included_usage_units;
-
             $extraUnits = max(
                 0,
-                $projectedUsage - $includedUnits
+                $projectedUsage - (int) $plan->included_usage_units
             );
 
             $projectedOverageRevenue +=
@@ -118,7 +123,7 @@ class DashboardController extends Controller
             ->where('merchant_id', $merchantId)
             ->whereBetween('usage_date', [
                 $currentMonthStart->toDateString(),
-                $currentMonthEnd->copy()->subDay()->toDateString(),
+                $today->toDateString(),
             ])
             ->groupBy('customer_id')
             ->get()
@@ -131,7 +136,7 @@ class DashboardController extends Controller
             ->where('merchant_id', $merchantId)
             ->whereBetween('usage_date', [
                 $previousMonthStart->toDateString(),
-                $previousMonthEnd->copy()->subDay()->toDateString(),
+                $previousMonthEnd->toDateString(),
             ])
             ->groupBy('customer_id')
             ->get()
@@ -171,13 +176,49 @@ class DashboardController extends Controller
                     'customer_name' => $customer->name,
                     'last_month_usage' => $lastMonthUsage,
                     'current_month_usage' => $thisMonthUsage,
-                    'usage_drop_percentage' => round(
-                        $dropPercentage,
-                        2
-                    ),
+                    'usage_drop_percentage' => round($dropPercentage, 2),
                 ];
             }
         }
+
+        // 6. Daily usage trend - Last 30 days.
+        $chartStart = $today->copy()->subDays(29);
+
+        $dailyUsageRecords = DB::table('daily_usage_summaries')
+            ->select('usage_date')
+            ->selectRaw('SUM(total_usage) as total_usage')
+            ->selectRaw('SUM(total_events) as total_events')
+            ->where('merchant_id', $merchantId)
+            ->whereBetween('usage_date', [
+                $chartStart->toDateString(),
+                $today->toDateString(),
+            ])
+            ->groupBy('usage_date')
+            ->orderBy('usage_date')
+            ->get()
+            ->keyBy(function ($record) {
+                return Carbon::parse($record->usage_date)->toDateString();
+            });
+
+        $dailyUsageTrend = [];
+
+        for ($date = $chartStart->copy(); $date->lte($today); $date->addDay()) {
+            $dateKey = $date->toDateString();
+            $record = $dailyUsageRecords->get($dateKey);
+
+            $dailyUsageTrend[] = [
+                'date' => $dateKey,
+                'label' => $date->format('d M'),
+                'total_usage' => (int) ($record->total_usage ?? 0),
+                'total_events' => (int) ($record->total_events ?? 0),
+            ];
+        }
+
+        // 7. Active subscriptions count.
+        $activeSubscriptions = Subscription::query()
+            ->where('merchant_id', $merchantId)
+            ->where('status', 'active')
+            ->count();
 
         return response()->json([
             'success' => true,
@@ -188,6 +229,8 @@ class DashboardController extends Controller
                     2
                 ),
                 'churn_risk_customers' => $churnRiskCustomers,
+                'daily_usage_trend' => $dailyUsageTrend,
+                'active_subscriptions' => $activeSubscriptions,
             ],
         ]);
     }

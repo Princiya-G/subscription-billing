@@ -109,45 +109,52 @@
 
 <aside class="sidebar">
     <div class="brand">
-        <i class="bi bi-grid-1x2-fill me-2"></i>SubBilling
+        <i class="bi bi-grid-1x2-fill me-2"></i>
+        SubBilling
     </div>
 
-    <a href="/dashboard/{{ $merchant->id }}">
+    <a href="{{ url('/dashboard/' . $merchant->id) }}"
+       class="{{ request()->routeIs('dashboard.index') ? 'active' : '' }}">
         <i class="bi bi-speedometer2 me-2"></i>
         <span class="menu-text">Dashboard</span>
     </a>
 
-    <a href="#">
+    <a href="{{ route('admin.merchants.index') }}"
+       class="{{ request()->routeIs('admin.merchants.*') ? 'active' : '' }}">
         <i class="bi bi-shop me-2"></i>
         <span class="menu-text">Merchants</span>
     </a>
 
-    <a href="{{ route('customers.index', $merchant->id) }}" class="active">
+    <a href="{{ route('dashboard.customers.index', $merchant->id) }}"
+       class="{{ request()->routeIs('dashboard.customers.*') ? 'active' : '' }}">
         <i class="bi bi-people me-2"></i>
         <span class="menu-text">Customers</span>
     </a>
 
-    <a href="{{ route('dashboard.plans.index', ['merchant' => $merchant->id]) }}">
+    <a href="{{ route('dashboard.plans.index', $merchant->id) }}"
+       class="{{ request()->routeIs('dashboard.plans.*') ? 'active' : '' }}">
         <i class="bi bi-layers me-2"></i>
         <span class="menu-text">Plans</span>
     </a>
 
-    <a href="#">
+    <a href="{{ route('dashboard.subscriptions.index', $merchant->id) }}"
+       class="{{ request()->routeIs('dashboard.subscriptions.*') ? 'active' : '' }}">
         <i class="bi bi-arrow-repeat me-2"></i>
         <span class="menu-text">Subscriptions</span>
     </a>
 
-    <a href="#">
+    <a href="{{ route('dashboard.usage.index', $merchant->id) }}">
         <i class="bi bi-activity me-2"></i>
         <span class="menu-text">Usage Metering</span>
     </a>
 
-    <a href="#">
+    <a href="{{ route('dashboard.daily-usage.index', $merchant->id) }}">
         <i class="bi bi-calendar-check me-2"></i>
         <span class="menu-text">Daily Usage</span>
     </a>
 
-    <a href="#">
+    <a href="{{ route('dashboard.invoices.index', $merchant->id) }}"
+       class="{{ request()->routeIs('dashboard.invoices.*') ? 'active' : '' }}">
         <i class="bi bi-receipt me-2"></i>
         <span class="menu-text">Invoices</span>
     </a>
